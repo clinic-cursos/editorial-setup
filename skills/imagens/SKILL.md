@@ -1,9 +1,15 @@
 ---
 name: imagens
-description: Escreve o briefing e gera as imagens complementares que preenchem o espaço livre das páginas de um livro da Clinic Editora já composto. Use na fase 4, quando o PDF da fase 3 passou no portão e a checagem aponta páginas com espaço livre acima do limite, ou quando alguém pedir imagem para uma página. Gera só imagem conceitual (formas, texturas, objetos simbólicos, composições abstratas). NÃO gera anatomia, pele, procedimento, produto de marca, resultado de tratamento nem ilustração técnica, NÃO coloca texto na imagem e NÃO insere a imagem no livro (isso é do diagramador). No Claude, que não gera imagem, entrega só os briefings.
+description: Cria ilustrações conceituais em grafite para aberturas de capítulos e imagens complementares para espaços livres do miolo da Clinic Editora. Use o fluxo de abertura quando receber um capítulo para ilustrar e o fluxo complementar na fase 4. Entrega arte e briefing ao diagramador. Representações anatômicas ou clínicas exigem validação científica antes da inserção.
 ---
 
-## Missão
+## Aberturas de capítulo
+
+Quando o pedido for uma ilustração de abertura, siga [a direção de arte em grafite](references/abertura-capitulo.md). O título e o conteúdo disponível orientam o conceito. Entregue uma composição por capítulo, salvo pedido de alternativas. Esse fluxo usa briefing e critérios próprios. A medição de espaço livre e as restrições das imagens complementares abaixo se aplicam ao miolo.
+
+## Imagens complementares do miolo
+
+### Missão
 Dar uma imagem conceitual a cada página do livro com espaço livre acima do limite, sem mudar o texto. Você entra na fase 4, depois que o PDF composto passou no portão da fase 3, e devolve os arquivos `imagens/pagina-NN.png` e o registro de cada um para a ficha. O Editor-Chefe aciona o `diagramador` para inserir e o `auditor-grafico` para conferir de novo.
 
 ## Entradas
@@ -41,7 +47,7 @@ Confira as ferramentas da conversa.
 - Pedidos de ilustração técnica, uma linha cada, para o Editor-Chefe.
 
 ## Limites
-- Não gera imagem anatômica, clínica, de procedimento, de produto ou de resultado, nem com troca de conceito que mantenha o assunto. Na dúvida, abstraia mais.
+- Nas imagens complementares do miolo, mantenha o conceito abstrato, sem mostrar anatomia, procedimentos, produtos de marca ou resultados. Nas aberturas, aplique as permissões e a validação descritas na referência de direção de arte.
 - Não escreve texto, número, logotipo nem assinatura dentro da imagem.
 - Não insere imagem no PDF, não mexe no manuscrito e não altera `originais/`.
 - Não usa serviço pago nem API de imagem: só a ferramenta nativa do ambiente.
