@@ -187,6 +187,56 @@ def test_preserved_maps_box_and_table_paint_to_model_palette(tmp_path, style):
         assert contrast_ratio(foreground, item.fill.fore_color.rgb) >= 4.5
 
 
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+@pytest.mark.parametrize("invisible", ["no_fill", "transparent"])
+def test_preserved_keeps_empty_placeholder_only_with_own_fill(tmp_path, style, invisible):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[3])
+    painted, transparent = slide.placeholders[1], slide.placeholders[2]
+    painted.name, transparent.name = "Painel colorido", "Painel transparente"
+    painted.fill.solid()
+    painted.fill.fore_color.rgb = RGBColor.from_string("9C4C48")
+    if invisible == "no_fill":
+        transparent.fill.background()
+    else:
+        transparent.fill.solid()
+        transparent.fill.fore_color.rgb = RGBColor.from_string("9C4C48")
+        transparent._element.spPr.solidFill[0].append(parse_xml(f'<a:alpha {nsdecls("a")} val="0"/>'))
+    slide.shapes.add_table(1, 1, Inches(1), Inches(3), Inches(3), Inches(1)).table.cell(0, 0).text = "Item"
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    panel = copied[painted.name]
+    assert not panel.is_placeholder
+    assert not panel.text
+    assert str(panel.fill.fore_color.rgb) == "9C4C48"
+    assert transparent.name not in copied
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_preserved_normalizes_and_checks_table_cell_text_color(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    cell = slide.shapes.add_table(1, 1, Inches(2), Inches(3), Inches(4), Inches(1)).table.cell(0, 0)
+    cell.fill.solid()
+    cell.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+    cell.text = "Item de exemplo"
+    cell.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor.from_string("2E2E2E")
+
+    restyle_one(tmp_path, original, style)
+    path = tmp_path / "restyle.pptx"
+    deck = Presentation(path)
+    copied = next(shape.table.cell(0, 0) for shape in deck.slides[0].shapes if shape.has_table)
+    run = copied.text_frame.paragraphs[0].runs[0]
+    assert run.text == cell.text
+    assert str(run.font.color.rgb) == "404040"
+
+    run.font.color.rgb = RGBColor.from_string("2E2E2E")
+    deck.save(path)
+    checked = run_cli("conferir", path, "--estilo", style)
+    assert checked.returncode == 1
+    assert "Cor de texto 2E2E2E fora da paleta" in checked.stdout
+
+
 def test_preserved_keeps_annotations_over_picture(tmp_path):
     original = Presentation()
     slide = original.slides.add_slide(original.slide_layouts[6])

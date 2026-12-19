@@ -481,7 +481,15 @@ def visible_shape(shape):
         return True
     if shape.has_text_frame and shape.text.strip():
         return True
-    return not shape.is_placeholder and has_paint(shape)
+    if shape.is_placeholder:
+        fill = shape._element.spPr.eg_fillProperties
+        if fill is None or fill.tag in {qn("a:noFill"), qn("a:grpFill")}:
+            return False
+        if fill.tag == qn("a:solidFill"):
+            alpha = fill.find(f"*/{qn('a:alpha')}")
+            return alpha is None or alpha.get("val") != "0"
+        return True
+    return has_paint(shape)
 
 
 def text_fit_frame(shape, theme, slide_height):
