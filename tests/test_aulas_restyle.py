@@ -278,6 +278,38 @@ def test_preserved_normalizes_and_checks_table_cell_text_color(tmp_path, style):
     assert "Cor de texto 2E2E2E fora da paleta" in checked.stdout
 
 
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+@pytest.mark.parametrize("kind", [MSO_SHAPE.RECTANGLE, MSO_SHAPE.RIGHT_ARROW])
+def test_preserved_large_overlay_allows_legend_color_for_arrow_but_not_panel(tmp_path, style, kind):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    image = tmp_path / "foto.png"
+    Image.new("RGB", (32, 24), "white").save(image)
+    slide.shapes.add_picture(str(image), Inches(1), Inches(1), Inches(6))
+    overlay = slide.shapes.add_shape(kind, Inches(2), Inches(2), Inches(4), Inches(2))
+    purple = RGBColor.from_string("682FAA")
+    overlay.fill.solid()
+    overlay.fill.fore_color.rgb = purple
+    overlay.line.fill.background()
+    label = slide.shapes.add_textbox(Inches(1), Inches(6), Inches(4), Inches(0.5))
+    label.text = "Legenda"
+    label.text_frame.paragraphs[0].runs[0].font.color.rgb = purple
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    assert copied[overlay.name].fill.fore_color.rgb == purple
+    font = copied[label.name].text_frame.paragraphs[0].runs[0].font
+    assert str(font.color.rgb) == ("682FAA" if kind == MSO_SHAPE.RIGHT_ARROW else "404040")
+    if kind == MSO_SHAPE.RECTANGLE:
+        path = tmp_path / "restyle.pptx"
+        deck = Presentation(path)
+        changed = next(shape for shape in deck.slides[0].shapes if shape.name == label.name)
+        changed.text_frame.paragraphs[0].runs[0].font.color.rgb = purple
+        deck.save(path)
+        checked = run_cli("conferir", path, "--estilo", style)
+        assert checked.returncode == 1
+        assert "Cor de texto 682FAA fora da paleta" in checked.stdout
+
+
 def test_preserved_keeps_annotations_over_picture(tmp_path):
     original = Presentation()
     slide = original.slides.add_slide(original.slide_layouts[6])

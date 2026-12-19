@@ -697,10 +697,13 @@ def slide_shape_roles(shapes, slide_area):
         arrow_or_line = shape.shape_type == MSO_SHAPE_TYPE.LINE or (
             shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and "ARROW" in shape.auto_shape_type.name
         )
-        annotation = not has_text and is_drawing(shape) and (
-            small or arrow_or_line or any(overlaps(box, image) for image in pictures)
+        drawing = not has_text and is_drawing(shape)
+        annotation = drawing and (small or arrow_or_line)
+        # Uma forma grande sobre a imagem mantém a própria cor, sem liberá-la para legendas.
+        structural = (has_text or not small) and not annotation and not (
+            drawing and any(overlaps(box, image) for image in pictures)
         )
-        yield shape, (has_text or not small) and not annotation, annotation
+        yield shape, structural, annotation
 
 
 def annotation_colors(roles, theme):
