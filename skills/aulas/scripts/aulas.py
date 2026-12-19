@@ -15,8 +15,7 @@ import restyle
 
 def build_deck(spec, output, base_dir, layouts):
     if not any(slide.get("tipo") == "preservado" for slide in spec["slides"]):
-        clinic_deck.build(spec, output, base_dir, layouts=layouts, enforce_structure=True)
-        return
+        return clinic_deck.build(spec, output, base_dir, layouts=layouts, enforce_structure=True)
 
     layout = layouts["preservado"]
 
@@ -33,7 +32,7 @@ def build_deck(spec, output, base_dir, layouts):
     # O gerador padrão usa a identidade do mapa para acrescentar o rodapé.
     layouts["preservado"] = marked_layout
     try:
-        clinic_deck.build(spec, output, base_dir, layouts=layouts, enforce_structure=True)
+        return clinic_deck.build(spec, output, base_dir, layouts=layouts, enforce_structure=True)
     finally:
         layouts["preservado"] = layout
 
@@ -118,7 +117,11 @@ def main():
         generate.error(f"estilo desconhecido: {style}. Disponíveis: padrao, ousado")
     layouts = BOLD_LAYOUTS if style == "ousado" else clinic_deck.LAYOUTS
     try:
-        build_deck(spec, args.saida, args.roteiro.absolute().parent, layouts)
+        saved = build_deck(spec, args.saida, args.roteiro.absolute().parent, layouts)
+        if saved != args.saida:
+            if not args.sem_conferir:
+                conferir.report(saved, style)
+            return 1
         print("ok:", args.saida)
         return 0 if args.sem_conferir else conferir.report(args.saida, style)
     except (OSError, ValueError) as exc:

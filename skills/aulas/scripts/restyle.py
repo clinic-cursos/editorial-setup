@@ -954,6 +954,7 @@ class PreservedSlides:
         self.decks = {}
         self.repeated = {}
         self.parts = {}
+        self.overflow_slides = []
 
     def source(self, path, number):
         if not isinstance(path, str) or not path:
@@ -1035,7 +1036,7 @@ class PreservedSlides:
         palette = PALETTES["ousado" if panel_color == NOITE else "padrao"]
         slide_area = target_deck.slide_width * target_deck.slide_height
         # Fontes herdadas e novas quebras podem mudar a altura após a escala.
-        for _ in range(64):
+        for attempt in range(64):
             dx = x + (w - width * scale) / 2 - left * scale
             dy = y + (h - height * scale) / 2 - top * scale
             positioned = [position_copy(shape, element, frame, scale, dx, dy, target.shapes, target_theme)
@@ -1050,6 +1051,9 @@ class PreservedSlides:
             for (shape, _, _), copied, surface in zip(copies, targets, surfaces, strict=True):
                 normalize_shape_text(shape, copied, theme, target_theme, surface, palette, annotations)
                 fit_preserved_text(copied, target_theme, (x, y, x + w, y + h))
+            if attempt == 0:
+                # Keep the first normalized layout. The final attempt can shrink shapes to zero.
+                initial_layout = positioned
             bottom = max((rect[3] for copied in targets
                           if (rect := text_bounds(copied, target_theme, target_deck.slide_height)) is not None),
                          default=y)
@@ -1057,7 +1061,8 @@ class PreservedSlides:
                 break
             scale *= max(0.5, min(0.98, (h / 2) / (bottom - y - h / 2 + 2)))
         else:
-            raise ValueError(f"o texto do slide {script.get('slide')} não cabe na área de conteúdo")
+            positioned = initial_layout
+            self.overflow_slides.append(len(target_deck.slides))
 
         style_ids = {node.text for element in positioned for node in element.iter(qn("a:tableStyleId")) if node.text}
         if style_ids & theme.table_styles.keys():

@@ -16,6 +16,8 @@ professor trocar depois.
 import copy
 import json, os, sys
 import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from pptx import Presentation
 from pptx.util import Inches, Pt, Emu
 from pptx.dml.color import RGBColor
@@ -1168,7 +1170,18 @@ def build(spec, out, base_dir=".", *, layouts=LAYOUTS, enforce_structure=False):
         if layouts is LAYOUTS and tipo not in ("capa", "modulo", "frase", "encerramento", "parceria", "continue_evolucao", "custos", "precificacao"):
             footer(s, n, total, spec.get("rodape", ""))
         notes(s, d.get("notas"))
-    prs.save(out)
+    if preserved.overflow_slides:
+        requested = Path(out)
+        with NamedTemporaryFile(dir=requested.parent, prefix=f"{requested.stem} - revisar-",
+                                suffix=".pptx", delete=False) as draft:
+            prs.save(draft)
+            out = Path(draft.name)
+        for number in preserved.overflow_slides:
+            print(f"O texto não coube no slide {number}. Para corrigir, divida o conteúdo entre parágrafos.",
+                  file=sys.stderr)
+        print(f"Rascunho para revisão: {out}", file=sys.stderr)
+    else:
+        prs.save(out)
     if PROMPTS:
         open(os.path.splitext(out)[0] + " - prompts de imagem.md", "w", encoding="utf-8").write(prompts_markdown(spec.get("titulo", "")))
     return out
@@ -1180,5 +1193,6 @@ if __name__ == "__main__":
     if spec.get("estilo", "padrao") != "padrao":
         print("Aviso: clinic_deck.py usa apenas o estilo padrão. Para aplicar o estilo do roteiro, "
               "use aulas.py gerar.", file=sys.stderr)
-    build(spec, out, os.path.dirname(os.path.abspath(spec_path)))
+    if build(spec, out, os.path.dirname(os.path.abspath(spec_path))) != out:
+        raise SystemExit(1)
     print("ok:", out)

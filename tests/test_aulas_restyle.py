@@ -166,6 +166,45 @@ def restyle_one(tmp_path, original, style, title="Novo título"):
     return list(Presentation(out).slides[0].shapes)
 
 
+@pytest.mark.parametrize("style,skip_check", [("padrao", False), ("ousado", True)])
+def test_preserved_overflow_saves_editable_draft_and_continues(tmp_path, style, skip_check):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(6), Inches(2))
+    box.name = "Lista original"
+    box.text_frame.auto_size = MSO_AUTO_SIZE.NONE
+    box.text = "\v".join(["Item"] * 220)
+    source = tmp_path / "original.pptx"
+    original.save(source)
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({
+        "estilo": style, "avulso": True,
+        "slides": [
+            {"tipo": "frase", "frase": "Antes"},
+            {"tipo": "preservado", "deck": source.name, "slide": 1, "titulo": "Material"},
+            {"tipo": "frase", "frase": "Depois"},
+        ],
+    }), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    out.write_bytes(b"previous version")
+    result = run_cli("gerar", script, out, *(["--sem-conferir"] if skip_check else []))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert out.read_bytes() == b"previous version"
+    draft, = tmp_path.glob("aula - revisar-*.pptx")
+    assert str(draft) in result.stderr
+    assert "slide 2" in result.stderr and "divida" in result.stderr
+    assert "ok:" not in result.stdout
+    if not skip_check:
+        assert "Texto provavelmente estourado" in result.stdout
+    slides = Presentation(draft).slides
+    assert len(slides) == 3
+    copied = next(shape for shape in slides[1].shapes if shape.name == box.name)
+    assert copied.text == box.text
+    assert copied.width > Inches(1) and copied.height > Inches(1)
+    assert any(shape.has_text_frame and "Depois" in shape.text for shape in slides[2].shapes)
+
+
 @pytest.mark.parametrize("style", ["padrao", "ousado"])
 def test_standalone_preserved_chart_keeps_editable_series_and_workbook(tmp_path, style):
     original = Presentation()
