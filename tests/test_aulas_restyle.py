@@ -6,7 +6,9 @@ import sys
 
 from PIL import Image
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.dml import MSO_FILL, MSO_THEME_COLOR
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE
@@ -162,6 +164,27 @@ def restyle_one(tmp_path, original, style, title="Novo título"):
     result = run_cli("gerar", script, out)
     assert result.returncode == 0, result.stderr
     return list(Presentation(out).slides[0].shapes)
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_standalone_preserved_chart_keeps_editable_series_and_workbook(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Primeiro", "Segundo"]
+    data.add_series("Exemplo", (3, 7))
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(2), Inches(6), Inches(4), data,
+    ).chart
+    workbook = chart.part.chart_workbook.xlsx_part.blob
+
+    shapes = restyle_one(tmp_path, original, style)
+    copied, = [shape.chart for shape in shapes if shape.has_chart]
+    assert copied.chart_type == chart.chart_type
+    assert [category.label for category in copied.plots[0].categories] == ["Primeiro", "Segundo"]
+    assert copied.series[0].name == "Exemplo"
+    assert copied.series[0].values == (3, 7)
+    assert copied.part.chart_workbook.xlsx_part.blob == workbook
 
 
 @pytest.mark.parametrize("style", ["padrao", "ousado"])
