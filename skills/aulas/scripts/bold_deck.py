@@ -495,11 +495,11 @@ def text_image_body_width(paragraphs, max_width, height, size):
     widest_word = max(word for paragraph in paragraphs for word, _ in measured_words(paragraph))
     min_width = 0.04 + widest_word * size / 72
     items = [(paragraph, None) for paragraph in paragraphs]
-    # Look for the narrowest column in tenths of an inch at the regular body size.
+    # Keep short phrases from stacking one word per line. The cap is 40% of the usable width.
     for tenths in range(1, int(max_width * 10) + 1):
         width = tenths / 10
         if width >= min_width and list_text_height(items, width, size) <= height:
-            return width
+            return max(width, max_width / 2)
     return max_width
 
 
