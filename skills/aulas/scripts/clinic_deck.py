@@ -794,7 +794,7 @@ def layout_custos(prs, s, d):
 def layout_precificacao(prs, s, d):
     """Tabela de lucratividade (editável). campos: titulo, kicker,
     estrategias[{nome, texto}], procedimentos[{nome, estrategia, produto,
-    preco, custo_fixo, insumos}], taxa_pct (3), imposto_pct (8), nota.
+    preco, custo_fixo, insumos}], rotulos, taxa_pct (3), imposto_pct (8), nota.
     Custo financeiro, imposto e lucro são calculados pelo gerador."""
     rect(s, 0, 0, W, H, fill=RGBColor(0xFA, 0xF6, 0xF4))
     s.shapes.add_picture(A("logo_cor.png"), Inches(W - M - 0.68), Inches(0.28), height=Inches(0.42))
@@ -817,6 +817,15 @@ def layout_precificacao(prs, s, d):
     rows = [("Produto injetável", "produto"), (f"Custo fixo por hora", "custo_fixo"), ("Insumos", "insumos"),
             (f"Custo financeiro ({tx}% maquininha)", "_taxa"), (f"Imposto ({tp}% Simples Nacional)", "_imp"),
             ("Preço médio em clínicas", "preco"), ("Lucro líquido por paciente", "_lucro")]
+    labels = d.get("rotulos", {})
+    label_keys = {"_taxa": "taxa", "_imp": "imposto", "_lucro": "lucro"}
+    allowed = {label_keys.get(key, key) for _, key in rows}
+    if not isinstance(labels, dict) or not labels.keys() <= allowed or any(
+        not isinstance(value, str) or not value.strip() for value in labels.values()
+    ):
+        raise ValueError("rotulos de precificacao deve ser um objeto com textos não vazios para: "
+                         + ", ".join(sorted(allowed)))
+    rows = [(labels.get(label_keys.get(key, key), label), key) for label, key in rows]
     nc = len(procs) + 1; nr = len(rows) + 1
     top = 1.68; th = H - top - 0.45
     gt = s.shapes.add_table(nr, nc, Inches(M), Inches(top), Inches(W - 2 * M), Inches(th))
