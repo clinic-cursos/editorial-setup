@@ -123,6 +123,27 @@ def restyle_one(tmp_path, original, style, title="Novo título"):
     return list(Presentation(out).slides[0].shapes)
 
 
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_preserved_removes_slide_links_but_keeps_external_links(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    destination = original.slides.add_slide(original.slide_layouts[6])
+    internal = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(4), Inches(1))
+    internal.text = "Próximo tópico"
+    internal.click_action.target_slide = destination
+    external = slide.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1))
+    external.text = "Material de apoio"
+    url = "https://example.org/material"
+    external.click_action.hyperlink.address = url
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    label = copied[internal.name]
+    assert label.text == internal.text
+    assert not list(label.element.iter(qn("a:hlinkClick")))
+    assert all(rel.reltype != RT.SLIDE for rel in label.part.rels.values())
+    assert copied[external.name].click_action.hyperlink.address == url
+
+
 def contrast_ratio(first, second):
     def luminance(color):
         channels = [channel / 255 for channel in color]

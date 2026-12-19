@@ -78,7 +78,21 @@ def test_generate_keeps_literal_bold_markers(tmp_path, style):
 
 
 @pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_direct_script_warns_only_when_ignoring_style(tmp_path, style):
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({"estilo": style, "slides": [{"tipo": "encerramento"}]}), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    result = subprocess.run(
+        [sys.executable, str(SKILL / "scripts" / "clinic_deck.py"), str(script), str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    assert out.exists()
+    assert ("aulas.py gerar" in result.stderr) == (style == "ousado")
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
 @pytest.mark.parametrize("kinds,violations", [
+    ("capa sumario encerramento", [(3, "modulo")]),
     ("sumario modulo texto_imagem encerramento", [(1, "capa"), (2, "sumario")]),
     ("capa sumario texto_imagem modulo encerramento", [(3, "modulo")]),
     ("capa sumario modulo custos precificacao texto_imagem encerramento", [(4, "custos"), (5, "precificacao")]),

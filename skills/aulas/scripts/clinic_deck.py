@@ -1067,6 +1067,8 @@ def validate_lesson_structure(slides, script_positions, spec, preserved):
                 errors.append(f"{label}: {exc}")
         seen.add(kind)
 
+    if "modulo" not in seen:
+        errors.append(f"{closing_label}: falta modulo antes do encerramento")
     for option, required in (("precificacao", ("custos", "precificacao")),
                              ("parcerias", ("parceria", "continue_evolucao"))):
         if spec.get(option, True) or seen.intersection(required):
@@ -1166,5 +1168,8 @@ def build(spec, out, base_dir=".", *, layouts=LAYOUTS, enforce_structure=False):
 if __name__ == "__main__":
     spec_path, out = sys.argv[1], sys.argv[2]
     spec = json.load(open(spec_path, encoding="utf-8"))
+    if spec.get("estilo", "padrao") != "padrao":
+        print("Aviso: clinic_deck.py usa apenas o estilo padrão. Para aplicar o estilo do roteiro, "
+              "use aulas.py gerar.", file=sys.stderr)
     build(spec, out, os.path.dirname(os.path.abspath(spec_path)))
     print("ok:", out)
