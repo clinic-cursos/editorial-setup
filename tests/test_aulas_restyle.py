@@ -78,6 +78,47 @@ def test_generate_validates_preserved_content(tmp_path, preservation_deck, style
         )) for line in result.stderr.splitlines())
 
 
+@pytest.mark.parametrize("third", ["narrow", "repeated", "hidden", "hidden_copy", "content"])
+def test_extraction_and_generation_agree_on_decorative_images(tmp_path, third):
+    original = Presentation()
+    source = tmp_path / "original.pptx"
+    first = original.slides.add_slide(original.slide_layouts[6])
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    for index, color in enumerate(("red", "green", "blue")):
+        image = tmp_path / f"{color}.png"
+        Image.new("RGB", (24, 24), color).save(image)
+        width = 0.4 if index == 2 and third == "narrow" else 2
+        picture = slide.shapes.add_picture(str(image), Inches(1 + 3 * index), Inches(2), Inches(width), Inches(2))
+        if index == 2 and third == "hidden":
+            picture._element.nvPicPr.cNvPr.set("hidden", "1")
+            slide.shapes.add_picture(str(image), Inches(7), Inches(2), Inches(0.4), Inches(2))
+        if index == 2 and third in {"repeated", "hidden_copy"}:
+            other = first.shapes.add_picture(str(image), Inches(1), Inches(2), Inches(2), Inches(2))
+            if third == "hidden_copy":
+                other._element.nvPicPr.cNvPr.set("hidden", "1")
+    original.save(source)
+
+    folder = tmp_path / "rascunho"
+    extracted = run_cli("extrair", source, folder, "--slides", "2")
+    assert extracted.returncode == 0, extracted.stderr
+    draft, = json.loads((folder / "roteiro-rascunho.json").read_text(encoding="utf-8"))["slides"]
+    eligible = third in {"content", "hidden_copy"}
+    assert (draft["tipo"] == "preservado") == eligible
+
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({
+        "parcerias": False, "precificacao": False,
+        "slides": [{"tipo": "capa"}, {"tipo": "sumario"}, {"tipo": "modulo"},
+                   {"tipo": "preservado", "deck": source.name, "slide": 2}, {"tipo": "encerramento"}],
+    }), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    result = run_cli("gerar", script, out, "--sem-conferir")
+    assert result.returncode == (0 if eligible else 2), result.stdout + result.stderr
+    assert out.exists() == eligible
+    if not eligible:
+        assert "slide 4: preservado exige" in result.stderr
+
+
 def test_generate_accumulates_preservation_and_structure_errors(tmp_path, preservation_deck):
     script = tmp_path / "roteiro.json"
     script.write_text(json.dumps({
