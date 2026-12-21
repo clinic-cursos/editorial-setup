@@ -204,7 +204,10 @@ class Theme:
         if node.tag == qn("a:srgbClr"):
             return node.get("val").upper()
         if node.tag == qn("a:sysClr"):
-            return node.get("lastClr", node.get("val")).upper()
+            if node.get("lastClr"):
+                return node.get("lastClr").upper()
+            # Valores do tema padrão do PowerPoint. Outras cores dependem do sistema de origem.
+            return {"window": "FFFFFF", "windowText": "000000"}.get(node.get("val"), "de sistema sem RGB")
         if node.tag == qn("a:schemeClr"):
             value = node.get("val")
             if value == "phClr" and placeholder is not None:

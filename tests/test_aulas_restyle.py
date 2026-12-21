@@ -6,7 +6,9 @@ import sys
 
 from PIL import Image
 from pptx import Presentation
+from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.dml import MSO_FILL, MSO_THEME_COLOR
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE
@@ -78,6 +80,47 @@ def test_generate_validates_preserved_content(tmp_path, preservation_deck, style
         )) for line in result.stderr.splitlines())
 
 
+@pytest.mark.parametrize("third", ["narrow", "repeated", "hidden", "hidden_copy", "content"])
+def test_extraction_and_generation_agree_on_decorative_images(tmp_path, third):
+    original = Presentation()
+    source = tmp_path / "original.pptx"
+    first = original.slides.add_slide(original.slide_layouts[6])
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    for index, color in enumerate(("red", "green", "blue")):
+        image = tmp_path / f"{color}.png"
+        Image.new("RGB", (24, 24), color).save(image)
+        width = 0.4 if index == 2 and third == "narrow" else 2
+        picture = slide.shapes.add_picture(str(image), Inches(1 + 3 * index), Inches(2), Inches(width), Inches(2))
+        if index == 2 and third == "hidden":
+            picture._element.nvPicPr.cNvPr.set("hidden", "1")
+            slide.shapes.add_picture(str(image), Inches(7), Inches(2), Inches(0.4), Inches(2))
+        if index == 2 and third in {"repeated", "hidden_copy"}:
+            other = first.shapes.add_picture(str(image), Inches(1), Inches(2), Inches(2), Inches(2))
+            if third == "hidden_copy":
+                other._element.nvPicPr.cNvPr.set("hidden", "1")
+    original.save(source)
+
+    folder = tmp_path / "rascunho"
+    extracted = run_cli("extrair", source, folder, "--slides", "2")
+    assert extracted.returncode == 0, extracted.stderr
+    draft, = json.loads((folder / "roteiro-rascunho.json").read_text(encoding="utf-8"))["slides"]
+    eligible = third in {"content", "hidden_copy"}
+    assert (draft["tipo"] == "preservado") == eligible
+
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({
+        "parcerias": False, "precificacao": False,
+        "slides": [{"tipo": "capa"}, {"tipo": "sumario"}, {"tipo": "modulo"},
+                   {"tipo": "preservado", "deck": source.name, "slide": 2}, {"tipo": "encerramento"}],
+    }), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    result = run_cli("gerar", script, out, "--sem-conferir")
+    assert result.returncode == (0 if eligible else 2), result.stdout + result.stderr
+    assert out.exists() == eligible
+    if not eligible:
+        assert "slide 4: preservado exige" in result.stderr
+
+
 def test_generate_accumulates_preservation_and_structure_errors(tmp_path, preservation_deck):
     script = tmp_path / "roteiro.json"
     script.write_text(json.dumps({
@@ -123,6 +166,87 @@ def restyle_one(tmp_path, original, style, title="Novo título"):
     return list(Presentation(out).slides[0].shapes)
 
 
+@pytest.mark.parametrize("style,skip_check", [("padrao", False), ("ousado", True)])
+def test_preserved_overflow_saves_editable_draft_and_continues(tmp_path, style, skip_check):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    box = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(6), Inches(2))
+    box.name = "Lista original"
+    box.text_frame.auto_size = MSO_AUTO_SIZE.NONE
+    box.text = "\v".join(["Item"] * 220)
+    source = tmp_path / "original.pptx"
+    original.save(source)
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({
+        "estilo": style, "avulso": True,
+        "slides": [
+            {"tipo": "frase", "frase": "Antes"},
+            {"tipo": "preservado", "deck": source.name, "slide": 1, "titulo": "Material"},
+            {"tipo": "frase", "frase": "Depois"},
+        ],
+    }), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    out.write_bytes(b"previous version")
+    result = run_cli("gerar", script, out, *(["--sem-conferir"] if skip_check else []))
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert out.read_bytes() == b"previous version"
+    draft, = tmp_path.glob("aula - revisar-*.pptx")
+    assert str(draft) in result.stderr
+    assert "slide 2" in result.stderr and "divida" in result.stderr
+    assert "ok:" not in result.stdout
+    if not skip_check:
+        assert "Texto provavelmente estourado" in result.stdout
+    slides = Presentation(draft).slides
+    assert len(slides) == 3
+    copied = next(shape for shape in slides[1].shapes if shape.name == box.name)
+    assert copied.text == box.text
+    assert copied.width > Inches(1) and copied.height > Inches(1)
+    assert any(shape.has_text_frame and "Depois" in shape.text for shape in slides[2].shapes)
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_standalone_preserved_chart_keeps_editable_series_and_workbook(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    data = CategoryChartData()
+    data.categories = ["Primeiro", "Segundo"]
+    data.add_series("Exemplo", (3, 7))
+    chart = slide.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(2), Inches(6), Inches(4), data,
+    ).chart
+    workbook = chart.part.chart_workbook.xlsx_part.blob
+
+    shapes = restyle_one(tmp_path, original, style)
+    copied, = [shape.chart for shape in shapes if shape.has_chart]
+    assert copied.chart_type == chart.chart_type
+    assert [category.label for category in copied.plots[0].categories] == ["Primeiro", "Segundo"]
+    assert copied.series[0].name == "Exemplo"
+    assert copied.series[0].values == (3, 7)
+    assert copied.part.chart_workbook.xlsx_part.blob == workbook
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_preserved_removes_slide_links_but_keeps_external_links(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    destination = original.slides.add_slide(original.slide_layouts[6])
+    internal = slide.shapes.add_textbox(Inches(1), Inches(2), Inches(4), Inches(1))
+    internal.text = "Próximo tópico"
+    internal.click_action.target_slide = destination
+    external = slide.shapes.add_textbox(Inches(1), Inches(4), Inches(4), Inches(1))
+    external.text = "Material de apoio"
+    url = "https://example.org/material"
+    external.click_action.hyperlink.address = url
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    label = copied[internal.name]
+    assert label.text == internal.text
+    assert not list(label.element.iter(qn("a:hlinkClick")))
+    assert all(rel.reltype != RT.SLIDE for rel in label.part.rels.values())
+    assert copied[external.name].click_action.hyperlink.address == url
+
+
 def contrast_ratio(first, second):
     def luminance(color):
         channels = [channel / 255 for channel in color]
@@ -164,6 +288,88 @@ def test_preserved_maps_box_and_table_paint_to_model_palette(tmp_path, style):
     for item in (copied_box, copied_cell):
         foreground = item.text_frame.paragraphs[0].runs[0].font.color.rgb
         assert contrast_ratio(foreground, item.fill.fore_color.rgb) >= 4.5
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+@pytest.mark.parametrize("invisible", ["no_fill", "transparent"])
+def test_preserved_keeps_empty_placeholder_only_with_own_fill(tmp_path, style, invisible):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[3])
+    painted, transparent = slide.placeholders[1], slide.placeholders[2]
+    painted.name, transparent.name = "Painel colorido", "Painel transparente"
+    painted.fill.solid()
+    painted.fill.fore_color.rgb = RGBColor.from_string("9C4C48")
+    if invisible == "no_fill":
+        transparent.fill.background()
+    else:
+        transparent.fill.solid()
+        transparent.fill.fore_color.rgb = RGBColor.from_string("9C4C48")
+        transparent._element.spPr.solidFill[0].append(parse_xml(f'<a:alpha {nsdecls("a")} val="0"/>'))
+    slide.shapes.add_table(1, 1, Inches(1), Inches(3), Inches(3), Inches(1)).table.cell(0, 0).text = "Item"
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    panel = copied[painted.name]
+    assert not panel.is_placeholder
+    assert not panel.text
+    assert str(panel.fill.fore_color.rgb) == "9C4C48"
+    assert transparent.name not in copied
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_preserved_normalizes_and_checks_table_cell_text_color(tmp_path, style):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    cell = slide.shapes.add_table(1, 1, Inches(2), Inches(3), Inches(4), Inches(1)).table.cell(0, 0)
+    cell.fill.solid()
+    cell.fill.fore_color.rgb = RGBColor.from_string("FFFFFF")
+    cell.text = "Item de exemplo"
+    cell.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor.from_string("2E2E2E")
+
+    restyle_one(tmp_path, original, style)
+    path = tmp_path / "restyle.pptx"
+    deck = Presentation(path)
+    copied = next(shape.table.cell(0, 0) for shape in deck.slides[0].shapes if shape.has_table)
+    run = copied.text_frame.paragraphs[0].runs[0]
+    assert run.text == cell.text
+    assert str(run.font.color.rgb) == "404040"
+
+    run.font.color.rgb = RGBColor.from_string("2E2E2E")
+    deck.save(path)
+    checked = run_cli("conferir", path, "--estilo", style)
+    assert checked.returncode == 1
+    assert "Cor de texto 2E2E2E fora da paleta" in checked.stdout
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+@pytest.mark.parametrize("kind", [MSO_SHAPE.RECTANGLE, MSO_SHAPE.RIGHT_ARROW])
+def test_preserved_large_overlay_allows_legend_color_for_arrow_but_not_panel(tmp_path, style, kind):
+    original = Presentation()
+    slide = original.slides.add_slide(original.slide_layouts[6])
+    image = tmp_path / "foto.png"
+    Image.new("RGB", (32, 24), "white").save(image)
+    slide.shapes.add_picture(str(image), Inches(1), Inches(1), Inches(6))
+    overlay = slide.shapes.add_shape(kind, Inches(2), Inches(2), Inches(4), Inches(2))
+    purple = RGBColor.from_string("682FAA")
+    overlay.fill.solid()
+    overlay.fill.fore_color.rgb = purple
+    overlay.line.fill.background()
+    label = slide.shapes.add_textbox(Inches(1), Inches(6), Inches(4), Inches(0.5))
+    label.text = "Legenda"
+    label.text_frame.paragraphs[0].runs[0].font.color.rgb = purple
+
+    copied = {shape.name: shape for shape in restyle_one(tmp_path, original, style)}
+    assert copied[overlay.name].fill.fore_color.rgb == purple
+    font = copied[label.name].text_frame.paragraphs[0].runs[0].font
+    assert str(font.color.rgb) == ("682FAA" if kind == MSO_SHAPE.RIGHT_ARROW else "404040")
+    if kind == MSO_SHAPE.RECTANGLE:
+        path = tmp_path / "restyle.pptx"
+        deck = Presentation(path)
+        changed = next(shape for shape in deck.slides[0].shapes if shape.name == label.name)
+        changed.text_frame.paragraphs[0].runs[0].font.color.rgb = purple
+        deck.save(path)
+        checked = run_cli("conferir", path, "--estilo", style)
+        assert checked.returncode == 1
+        assert "Cor de texto 682FAA fora da paleta" in checked.stdout
 
 
 def test_preserved_keeps_annotations_over_picture(tmp_path):
