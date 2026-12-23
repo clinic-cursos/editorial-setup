@@ -11,6 +11,8 @@ from pptx.dml.color import RGBColor
 from pptx.enum.dml import MSO_THEME_COLOR
 from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.opc.oxml import serialize_part_xml
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
 from pptx.util import Inches, Pt
@@ -508,6 +510,38 @@ def test_bold_fallbacks_pass(tmp_path):
         assert {"!!fundo", "!!logo"} <= {shape.name for shape in slide.shapes}
     result = run_cli("conferir", deck, "--estilo", "ousado")
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+@pytest.mark.parametrize("key, theme_color, fallback", [
+    ("lt1", MSO_THEME_COLOR.LIGHT_1, "FFFFFF"),
+    ("dk1", MSO_THEME_COLOR.DARK_1, "000000"),
+])
+def test_system_theme_colors_without_last_color_match_default_rgb(tmp_path, key, theme_color, fallback):
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+    box = add_content_text(slide.shapes, "Exemplo")
+    box.text_frame.paragraphs[0].runs[0].font.color.theme_color = theme_color
+    part = slide.slide_layout.slide_master.part.part_related_by(RT.THEME)
+    theme = parse_xml(part.blob)
+    color = theme.find(f".//{qn('a:clrScheme')}/{qn('a:' + key)}/{qn('a:sysClr')}")
+    assert color.attrib.pop("lastClr") == fallback
+    deck = tmp_path / "tema.pptx"
+
+    def findings():
+        part.blob = serialize_part_xml(theme)
+        presentation.save(deck)
+        result = run_cli("conferir", deck, "--json")
+        assert result.returncode in (0, 1), result.stderr
+        return json.loads(result.stdout)["findings"]
+
+    implicit = findings()
+    color.set("val", "highlight")
+    assert any("de sistema sem RGB" in item["message"] for item in findings())
+    color.set("val", "window" if key == "lt1" else "windowText")
+    color.set("lastClr", fallback)
+    assert findings() == implicit
+    color.set("lastClr", "fe230d")
+    assert any("FE230D" in item["message"] for item in findings())
 
 
 def test_reports_rejections_and_warnings_by_slide(tmp_path):

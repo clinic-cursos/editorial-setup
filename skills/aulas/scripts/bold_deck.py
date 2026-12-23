@@ -208,6 +208,14 @@ def crop_pillar_photo(picture, path):
 
 
 # ---------------------------------------------------------------- slides
+def single_line_title_size(heading, width, model_size):
+    from conferir import MONTSERRAT_WIDTHS, glyph_width
+
+    units = sum(glyph_width(char, MONTSERRAT_WIDTHS["extrabold"]) for char in keep_numeric_expressions(heading))
+    size = int(Inches(width - 0.04).pt * 1000 / max(1, units))
+    return max(18, min(model_size, size))
+
+
 def s_cover(prs, s, d):
     an = Anim(s)
     s.shapes.add_picture(A("fundo_foto.jpg"), 0, 0, Inches(W), Inches(H))
@@ -215,7 +223,9 @@ def s_cover(prs, s, d):
     big_arc(s, -3.6, 2.9, 7.0, VINHO, 0.62, 270, 360)
     logo(s, True, M, 0.4, 0.55)
     an.add(kicker(s, d.get("curso", ""), M, 1.75))
-    an.add(title(s, d.get("titulo", ""), M, 2.0, 7, 0.9, size=50), eff="up", gap=150)
+    heading = d.get("titulo") or ""
+    size = single_line_title_size(heading, 7, 50)
+    an.add(title(s, heading, M, 2.0, 7, 0.9, size=size), eff="up", gap=150)
     if d.get("titulo_secundario"):
         an.add(title(s, d["titulo_secundario"], M, 2.75, 8, 0.9, size=50, color=ROSE), eff="up", gap=250)
     bar(s, M, 3.85, 0.7)
@@ -485,11 +495,11 @@ def text_image_body_width(paragraphs, max_width, height, size):
     widest_word = max(word for paragraph in paragraphs for word, _ in measured_words(paragraph))
     min_width = 0.04 + widest_word * size / 72
     items = [(paragraph, None) for paragraph in paragraphs]
-    # Look for the narrowest column in tenths of an inch at the regular body size.
+    # Keep short phrases from stacking one word per line. The cap is 40% of the usable width.
     for tenths in range(1, int(max_width * 10) + 1):
         width = tenths / 10
         if width >= min_width and list_text_height(items, width, size) <= height:
-            return width
+            return max(width, max_width / 2)
     return max_width
 
 
@@ -527,15 +537,10 @@ def s_text_image(prs, s, d):
         body = [value for value in body if plain_text(value).strip()]
         compact = not body
         if compact:
-            from conferir import MONTSERRAT_WIDTHS, glyph_width
-
             kicker_top, title_top = 0.42, 0.62
             model_logo = logo(s, False)
             title_width = model_logo.left.inches - M - 0.1
-            title_units = sum(glyph_width(char, MONTSERRAT_WIDTHS["extrabold"])
-                              for char in keep_numeric_expressions(heading))
-            single_line_size = int(Inches(title_width - 0.04).pt * 1000 / max(1, title_units))
-            title_size = max(18, min(36, single_line_size))
+            title_size = single_line_title_size(heading, title_width, 36)
             title_rows = 1
         else:
             title_size = text_image_font_size([heading], title_width, 1.8, 36, 18, spacing=0.9, max_rows=2)

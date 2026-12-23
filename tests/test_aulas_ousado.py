@@ -97,6 +97,19 @@ def assert_motion(slide):
     assert targets and targets <= {shape.shape_id for shape in slide.shapes}
 
 
+def test_standard_cover_fits_bold_style_without_losing_text(tmp_path):
+    example = json.loads((SKILL / "references" / "exemplo_roteiro.json").read_text(encoding="utf-8"))
+    cover = example["slides"][0]
+    out = tmp_path / "capa.pptx"
+    result = generate(write_script(tmp_path, [cover]), out)
+    assert result.returncode == 0, result.stdout + result.stderr
+    slide = Presentation(out).slides[0]
+    texts = [shape.text for shape in slide.shapes if shape.has_text_frame]
+    assert cover["titulo"] in texts
+    assert cover["subtitulo"] in texts
+    assert_motion(slide)
+
+
 def test_bold_example_passes_editorial_check(tmp_path):
     assert BOLD_EXAMPLE.is_file(), "Falta o roteiro de exemplo do estilo ousado"
     example = json.loads(BOLD_EXAMPLE.read_text(encoding="utf-8"))
@@ -651,6 +664,66 @@ def test_bold_list_fits_items_or_keeps_overflow_for_review(tmp_path, kind, botto
     assert second.top + second.height <= Inches(bottom)
     assert run.font.size.pt == (default_size if case == "default" else max(8, default_size - 1))
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_bold_text_image_rejects_unknown_image_mode(tmp_path):
+    Image.new("RGB", (300, 100)).save(tmp_path / "diagrama.png")
+    path = write_script(tmp_path, [{
+        "tipo": "texto_imagem", "titulo": "Diagrama", "imagem": "diagrama.png", "imagem_modo": "esticar",
+    }])
+    out = tmp_path / "aula.pptx"
+    result = generate(path, out)
+    assert result.returncode == 2
+    assert "imagem_modo de texto_imagem" in result.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("text", ["A", "Um passo por vez"])
+def test_bold_contained_image_keeps_a_readable_short_column(tmp_path, monkeypatch, text):
+    monkeypatch.syspath_prepend(str(SKILL / "scripts"))
+    from conferir import Theme, check_text
+
+    Image.new("RGB", (300, 100)).save(tmp_path / "diagrama.png")
+    path = write_script(tmp_path, [{
+        "tipo": "texto_imagem", "titulo": "Diagrama", "imagem": "diagrama.png", "imagem_modo": "conter",
+        "texto": text,
+    }])
+    out = tmp_path / "aula.pptx"
+    result = generate(path, out)
+    assert result.returncode == 0, result.stdout + result.stderr
+    deck = Presentation(out)
+    slide = deck.slides[0]
+    body = next(shape for shape in slide.shapes if shape.has_text_frame and shape.text == text)
+    photo = next(shape for shape in slide.shapes if shape.name == "!!foto")
+    useful_width = deck.slide_width - 2 * Inches(0.45)
+    assert body.width == pytest.approx(0.20 * useful_width, abs=1)
+    frame = body.text_frame
+    margins = frame.margin_left, frame.margin_right, frame.margin_top, frame.margin_bottom
+    _, rows = check_text(frame, body, Theme(slide, deck), set(), lambda *args: None,
+                         body.width, body.height, margins, body.top, deck.slide_height)
+    assert len(rows) == 1
+    assert body.left + body.width < photo.left
+    assert photo.width / photo.height == pytest.approx(3, abs=1e-5)
+    assert (photo.crop_left, photo.crop_right, photo.crop_top, photo.crop_bottom) == (0, 0, 0, 0)
+
+
+def test_bold_contained_image_caps_long_text_at_forty_percent(tmp_path):
+    Image.new("RGB", (300, 100)).save(tmp_path / "diagrama.png")
+    text = " ".join(["Material de exemplo."] * 24)
+    path = write_script(tmp_path, [{
+        "tipo": "texto_imagem", "titulo": "Diagrama", "imagem": "diagrama.png", "imagem_modo": "conter",
+        "texto": text,
+    }])
+    out = tmp_path / "aula.pptx"
+    result = generate(path, out)
+    assert result.returncode == 0, result.stdout + result.stderr
+    deck = Presentation(out)
+    shapes = deck.slides[0].shapes
+    body = next(shape for shape in shapes if shape.has_text_frame and shape.text == text)
+    photo = next(shape for shape in shapes if shape.name == "!!foto")
+    useful_width = deck.slide_width - 2 * Inches(0.45)
+    assert body.width == pytest.approx(0.40 * useful_width, abs=1)
+    assert body.left + body.width < photo.left
 
 
 @pytest.mark.parametrize("image_size,topics,min_width", [

@@ -78,7 +78,21 @@ def test_generate_keeps_literal_bold_markers(tmp_path, style):
 
 
 @pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_direct_script_warns_only_when_ignoring_style(tmp_path, style):
+    script = tmp_path / "roteiro.json"
+    script.write_text(json.dumps({"estilo": style, "slides": [{"tipo": "encerramento"}]}), encoding="utf-8")
+    out = tmp_path / "aula.pptx"
+    result = subprocess.run(
+        [sys.executable, str(SKILL / "scripts" / "clinic_deck.py"), str(script), str(out)],
+        capture_output=True, text=True, check=True,
+    )
+    assert out.exists()
+    assert ("aulas.py gerar" in result.stderr) == (style == "ousado")
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
 @pytest.mark.parametrize("kinds,violations", [
+    ("capa sumario encerramento", [(3, "modulo")]),
     ("sumario modulo texto_imagem encerramento", [(1, "capa"), (2, "sumario")]),
     ("capa sumario texto_imagem modulo encerramento", [(3, "modulo")]),
     ("capa sumario modulo custos precificacao texto_imagem encerramento", [(4, "custos"), (5, "precificacao")]),
@@ -227,6 +241,43 @@ def test_custom_pricing_keeps_the_cost_slide_when_declared(tmp_path):
     assert col(2) == ["R$ 40", "R$ 10", "R$ 5", "R$ 6", "R$ 16", "R$ 200", "R$ 123"]
     # R$ 150: imposto 12 (8%); the 3% fee is R$ 4,50, a half-real, so taxa and lucro are left out of the exact check
     assert [col(1)[i] for i in (0, 1, 2, 4, 5)] == ["R$ 40", "R$ 10", "R$ 5", "R$ 12", "R$ 150"]
+
+
+@pytest.mark.parametrize("style", ["padrao", "ousado"])
+def test_pricing_row_labels_preserve_parentheses_and_calculations(tmp_path, style):
+    result, out = generate(tmp_path, {"estilo": style, "avulso": True, "slides": [{
+        "tipo": "precificacao",
+        "rotulos": {"produto": "Material (por unidade)", "lucro": "Lucro (líquido)"},
+        "taxa_pct": 4, "imposto_pct": 9,
+        "procedimentos": [{"nome": "Exemplo", "produto": 40, "preco": 200, "custo_fixo": 10, "insumos": 5}],
+    }]})
+    assert result.returncode == 0, result.stderr
+    table = next(sh.table for sh in Presentation(out).slides[0].shapes if sh.has_table)
+    assert [row.cells[0].text for row in table.rows] == [
+        "Procedimento", "Material (por unidade)", "Custo fixo por hora", "Insumos",
+        "Custo financeiro (4% maquininha)", "Imposto (9% Simples Nacional)",
+        "Preço médio em clínicas", "Lucro (líquido)",
+    ]
+    assert [table.cell(i, 1).text for i in range(1, 8)] == [
+        "R$ 40", "R$ 10", "R$ 5", "R$ 8", "R$ 18", "R$ 200", "R$ 119",
+    ]
+
+
+def test_pricing_row_labels_cover_all_keys_in_table_order(tmp_path):
+    keys = ["produto", "custo_fixo", "insumos", "taxa", "imposto", "preco", "lucro"]
+    labels = {key: f"Linha ({key})" for key in reversed(keys)}
+    result, out = generate(tmp_path, {"avulso": True, "slides": [{"tipo": "precificacao", "rotulos": labels}]})
+    assert result.returncode == 0, result.stderr
+    table = next(sh.table for sh in Presentation(out).slides[0].shapes if sh.has_table)
+    assert [table.cell(i, 0).text for i in range(1, 8)] == [labels[key] for key in keys]
+
+
+@pytest.mark.parametrize("labels", [None, [], {"invalido": "Outro"}, {"preco": 42}, {"taxa": "  "}])
+def test_pricing_rejects_invalid_row_labels(tmp_path, labels):
+    result, out = generate(tmp_path, {"avulso": True, "slides": [{"tipo": "precificacao", "rotulos": labels}]})
+    assert result.returncode == 2
+    assert "rotulos" in result.stderr and "Traceback" not in result.stderr
+    assert not out.exists()
 
 
 def test_profit_is_pending_when_a_cost_is_missing(tmp_path):

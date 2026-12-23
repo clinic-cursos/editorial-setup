@@ -16,6 +16,8 @@ professor trocar depois.
 import copy
 import json, os, sys
 import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from pptx import Presentation
 from pptx.util import Inches, Pt, Emu
 from pptx.dml.color import RGBColor
@@ -794,7 +796,7 @@ def layout_custos(prs, s, d):
 def layout_precificacao(prs, s, d):
     """Tabela de lucratividade (editável). campos: titulo, kicker,
     estrategias[{nome, texto}], procedimentos[{nome, estrategia, produto,
-    preco, custo_fixo, insumos}], taxa_pct (3), imposto_pct (8), nota.
+    preco, custo_fixo, insumos}], rotulos, taxa_pct (3), imposto_pct (8), nota.
     Custo financeiro, imposto e lucro são calculados pelo gerador."""
     rect(s, 0, 0, W, H, fill=RGBColor(0xFA, 0xF6, 0xF4))
     s.shapes.add_picture(A("logo_cor.png"), Inches(W - M - 0.68), Inches(0.28), height=Inches(0.42))
@@ -817,6 +819,15 @@ def layout_precificacao(prs, s, d):
     rows = [("Produto injetável", "produto"), (f"Custo fixo por hora", "custo_fixo"), ("Insumos", "insumos"),
             (f"Custo financeiro ({tx}% maquininha)", "_taxa"), (f"Imposto ({tp}% Simples Nacional)", "_imp"),
             ("Preço médio em clínicas", "preco"), ("Lucro líquido por paciente", "_lucro")]
+    labels = d.get("rotulos", {})
+    label_keys = {"_taxa": "taxa", "_imp": "imposto", "_lucro": "lucro"}
+    allowed = {label_keys.get(key, key) for _, key in rows}
+    if not isinstance(labels, dict) or not labels.keys() <= allowed or any(
+        not isinstance(value, str) or not value.strip() for value in labels.values()
+    ):
+        raise ValueError("rotulos de precificacao deve ser um objeto com textos não vazios para: "
+                         + ", ".join(sorted(allowed)))
+    rows = [(labels.get(label_keys.get(key, key), label), key) for label, key in rows]
     nc = len(procs) + 1; nr = len(rows) + 1
     top = 1.68; th = H - top - 0.45
     gt = s.shapes.add_table(nr, nc, Inches(M), Inches(top), Inches(W - 2 * M), Inches(th))
@@ -1067,6 +1078,8 @@ def validate_lesson_structure(slides, script_positions, spec, preserved):
                 errors.append(f"{label}: {exc}")
         seen.add(kind)
 
+    if "modulo" not in seen:
+        errors.append(f"{closing_label}: falta modulo antes do encerramento")
     for option, required in (("precificacao", ("custos", "precificacao")),
                              ("parcerias", ("parceria", "continue_evolucao"))):
         if spec.get(option, True) or seen.intersection(required):
@@ -1157,7 +1170,18 @@ def build(spec, out, base_dir=".", *, layouts=LAYOUTS, enforce_structure=False):
         if layouts is LAYOUTS and tipo not in ("capa", "modulo", "frase", "encerramento", "parceria", "continue_evolucao", "custos", "precificacao"):
             footer(s, n, total, spec.get("rodape", ""))
         notes(s, d.get("notas"))
-    prs.save(out)
+    if preserved.overflow_slides:
+        requested = Path(out)
+        with NamedTemporaryFile(dir=requested.parent, prefix=f"{requested.stem} - revisar-",
+                                suffix=".pptx", delete=False) as draft:
+            prs.save(draft)
+            out = Path(draft.name)
+        for number in preserved.overflow_slides:
+            print(f"O texto não coube no slide {number}. Para corrigir, divida o conteúdo entre parágrafos.",
+                  file=sys.stderr)
+        print(f"Rascunho para revisão: {out}", file=sys.stderr)
+    else:
+        prs.save(out)
     if PROMPTS:
         open(os.path.splitext(out)[0] + " - prompts de imagem.md", "w", encoding="utf-8").write(prompts_markdown(spec.get("titulo", "")))
     return out
@@ -1166,5 +1190,9 @@ def build(spec, out, base_dir=".", *, layouts=LAYOUTS, enforce_structure=False):
 if __name__ == "__main__":
     spec_path, out = sys.argv[1], sys.argv[2]
     spec = json.load(open(spec_path, encoding="utf-8"))
-    build(spec, out, os.path.dirname(os.path.abspath(spec_path)))
+    if spec.get("estilo", "padrao") != "padrao":
+        print("Aviso: clinic_deck.py usa apenas o estilo padrão. Para aplicar o estilo do roteiro, "
+              "use aulas.py gerar.", file=sys.stderr)
+    if build(spec, out, os.path.dirname(os.path.abspath(spec_path))) != out:
+        raise SystemExit(1)
     print("ok:", out)

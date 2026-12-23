@@ -481,7 +481,15 @@ def visible_shape(shape):
         return True
     if shape.has_text_frame and shape.text.strip():
         return True
-    return not shape.is_placeholder and has_paint(shape)
+    if shape.is_placeholder:
+        fill = shape._element.spPr.eg_fillProperties
+        if fill is None or fill.tag in {qn("a:noFill"), qn("a:grpFill")}:
+            return False
+        if fill.tag == qn("a:solidFill"):
+            alpha = fill.find(f"*/{qn('a:alpha')}")
+            return alpha is None or alpha.get("val") != "0"
+        return True
+    return has_paint(shape)
 
 
 def text_fit_frame(shape, theme, slide_height):
@@ -654,17 +662,17 @@ def group_bounds(shape, box):
     return frame_bounds(rotated_crop(shape, frame), shape.rotation)
 
 
-def shape_leaves(shapes, place=lambda box: box, area_scale=1):
+def shape_leaves(shapes, place=lambda box: box, scale_x=1, scale_y=1):
     for shape in shapes:
         if shape._element._nvXxPr.cNvPr.get("hidden") in {"1", "true"}:
             continue
         width, height = shape_size(shape)
         if shape.shape_type != GROUP:
-            yield shape, place(bounds(shape)), width * height * area_scale
+            yield shape, place(bounds(shape)), width * scale_x, height * scale_y
             continue
         transform = shape._element.xfrm
         if transform is None or transform.chOff is None or transform.chExt is None:
-            yield from shape_leaves(shape.shapes, place, area_scale)
+            yield from shape_leaves(shape.shapes, place, scale_x, scale_y)
             continue
         extent = transform.chExt
         sx, sy = width / extent.cx if extent.cx else 1, height / extent.cy if extent.cy else 1
@@ -672,27 +680,30 @@ def shape_leaves(shapes, place=lambda box: box, area_scale=1):
         def in_group(box):
             return place(group_bounds(shape, box))
 
-        yield from shape_leaves(shape.shapes, in_group, area_scale * sx * sy)
+        yield from shape_leaves(shape.shapes, in_group, scale_x * sx, scale_y * sy)
 
 
 def slide_shape_roles(shapes, slide_area):
     # A área é a do objeto no slide final, já com a escala dos grupos.
     pictures = []
-    for shape, box, area in shape_leaves(shapes):
+    for shape, box, width, height in shape_leaves(shapes):
         if shape._element.tag == qn("p:pic") or shape._element.find(
             f"{qn('p:spPr')}/{qn('a:blipFill')}"
         ) is not None:
             pictures.append(box)
             continue
         has_text = (shape.has_text_frame or shape.has_table) and any(value.strip() for value in texts(shape))
-        small = area <= slide_area * 0.02
+        small = width * height <= slide_area * 0.02
         arrow_or_line = shape.shape_type == MSO_SHAPE_TYPE.LINE or (
             shape.shape_type == MSO_SHAPE_TYPE.AUTO_SHAPE and "ARROW" in shape.auto_shape_type.name
         )
-        annotation = not has_text and is_drawing(shape) and (
-            small or arrow_or_line or any(overlaps(box, image) for image in pictures)
+        drawing = not has_text and is_drawing(shape)
+        annotation = drawing and (small or arrow_or_line)
+        # Uma forma grande sobre a imagem mantém a própria cor, sem liberá-la para legendas.
+        structural = (has_text or not small) and not annotation and not (
+            drawing and any(overlaps(box, image) for image in pictures)
         )
-        yield shape, (has_text or not small) and not annotation, annotation
+        yield shape, structural, annotation
 
 
 def annotation_colors(roles, theme):
@@ -747,18 +758,22 @@ def drawing_count(shapes):
     return count + sum(drawing_count(shape.shapes) for shape in shapes if shape.shape_type == GROUP)
 
 
-def can_preserve(shapes, *, count_images=True):
+def can_preserve(shapes, presentation, repeated):
     images = []
+    count = 0
     # A ordem da cópia coloca a marcação depois da imagem que ela sobrepõe.
-    for shape, box, _ in shape_leaves(shapes):
+    for shape, box, width, height in shape_leaves(shapes):
         if not visible_shape(shape):
             continue
         if shape.has_table:
             return True
-        if next(image_references(shape), None) is not None:
+        image = next(image_references(shape), None)
+        if image is not None:
             images.append(box)
-            if count_images and len(images) >= 3:
-                return True
+            if not decorative_image(presentation, repeated, image[1], width, height):
+                count += 1
+                if count >= 3:
+                    return True
         elif is_drawing(shape) and any(overlaps(box, image) for image in images):
             return True
     return False
@@ -809,10 +824,8 @@ def cropped_image(part, crop):
         return output.getvalue(), "png"
 
 
-def extract(deck, folder, selection):
-    presentation = open_deck(deck)
+def repeated_images(presentation):
     total = len(presentation.slides)
-    numbers = slide_numbers(selection, total)
     width, height = presentation.slide_width, presentation.slide_height
     image_frequency = Counter()
     for slide in presentation.slides:
@@ -820,9 +833,22 @@ def extract(deck, folder, selection):
         shapes = list(slide.shapes)
         if backdrop is not None:
             shapes.append(backdrop)
-        image_frequency.update({part.sha1 for shape in shapes for _, part in image_references(shape)})
+        image_frequency.update({part.sha1 for shape, *_ in shape_leaves(shapes)
+                                for _, part in image_references(shape)})
     # Conta a presença em pelo menos 90% do deck inteiro, mesmo com --slides.
-    repeated = {digest for digest, count in image_frequency.items() if count > 1 and count * 10 >= total * 9}
+    return {digest for digest, count in image_frequency.items() if count > 1 and count * 10 >= total * 9}
+
+
+def decorative_image(presentation, repeated, part, width, height):
+    return (width < presentation.slide_width * 0.06 or height < presentation.slide_height * 0.06
+            or part.sha1 in repeated)
+
+
+def extract(deck, folder, selection):
+    presentation = open_deck(deck)
+    total = len(presentation.slides)
+    numbers = slide_numbers(selection, total)
+    repeated = repeated_images(presentation)
     (folder / "img").mkdir(parents=True, exist_ok=True)
     slides = []
     section_number = 0
@@ -838,8 +864,7 @@ def extract(deck, folder, selection):
         candidates = []
         for shape in ordered:
             for part, crop, w, h in sized_images(shape):
-                decorative = (shape.shape_id not in content_ids or w < width * 0.06 or h < height * 0.06
-                              or part.sha1 in repeated)
+                decorative = shape.shape_id not in content_ids or decorative_image(presentation, repeated, part, w, h)
                 candidates.append((w * h, part, crop, decorative))
         # Mantém o nome de cada arquivo na ordem original e ordena apenas a lista do roteiro.
         ranked = sorted(enumerate(candidates, 1), key=lambda item: item[1][0], reverse=True)
@@ -865,7 +890,7 @@ def extract(deck, folder, selection):
             "textos": [value for shape in ordered for value in texts(shape)],
             "imagens": images, "formas_desenhadas": drawings,
         }
-        eligible = can_preserve(content, count_images=len(content_images) >= 3)
+        eligible = can_preserve(content, presentation, repeated)
         short_heading = bool(heading) and len(heading) <= 80 and len(heading.splitlines()) == 1
         entry["revisar"] = False
         textless = not (heading or paragraphs)
@@ -927,7 +952,9 @@ class PreservedSlides:
 
     def __init__(self):
         self.decks = {}
+        self.repeated = {}
         self.parts = {}
+        self.overflow_slides = []
 
     def source(self, path, number):
         if not isinstance(path, str) or not path:
@@ -945,7 +972,10 @@ class PreservedSlides:
     def validate(self, script):
         deck, source = self.source(script.get("deck"), script.get("slide"))
         _, title, backdrops, content, _ = slide_content(deck, source)
-        if not can_preserve(preserved_content(title, backdrops, content, script.get("titulo", ""))):
+        content = preserved_content(title, backdrops, content, script.get("titulo", ""))
+        if deck.part not in self.repeated:
+            self.repeated[deck.part] = repeated_images(deck)
+        if not can_preserve(content, deck, self.repeated[deck.part]):
             raise ValueError(
                 'preservado exige tabela, três ou mais imagens ou marcação desenhada sobre imagem. '
                 'Use texto_imagem com imagem_modo: "conter".'
@@ -1006,7 +1036,7 @@ class PreservedSlides:
         palette = PALETTES["ousado" if panel_color == NOITE else "padrao"]
         slide_area = target_deck.slide_width * target_deck.slide_height
         # Fontes herdadas e novas quebras podem mudar a altura após a escala.
-        for _ in range(64):
+        for attempt in range(64):
             dx = x + (w - width * scale) / 2 - left * scale
             dy = y + (h - height * scale) / 2 - top * scale
             positioned = [position_copy(shape, element, frame, scale, dx, dy, target.shapes, target_theme)
@@ -1021,6 +1051,9 @@ class PreservedSlides:
             for (shape, _, _), copied, surface in zip(copies, targets, surfaces, strict=True):
                 normalize_shape_text(shape, copied, theme, target_theme, surface, palette, annotations)
                 fit_preserved_text(copied, target_theme, (x, y, x + w, y + h))
+            if attempt == 0:
+                # Keep the first normalized layout. The final attempt can shrink shapes to zero.
+                initial_layout = positioned
             bottom = max((rect[3] for copied in targets
                           if (rect := text_bounds(copied, target_theme, target_deck.slide_height)) is not None),
                          default=y)
@@ -1028,7 +1061,8 @@ class PreservedSlides:
                 break
             scale *= max(0.5, min(0.98, (h / 2) / (bottom - y - h / 2 + 2)))
         else:
-            raise ValueError(f"o texto do slide {script.get('slide')} não cabe na área de conteúdo")
+            positioned = initial_layout
+            self.overflow_slides.append(len(target_deck.slides))
 
         style_ids = {node.text for element in positioned for node in element.iter(qn("a:tableStyleId")) if node.text}
         if style_ids & theme.table_styles.keys():
