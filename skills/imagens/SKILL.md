@@ -5,7 +5,7 @@ description: Cria ilustrações conceituais em grafite para aberturas de capítu
 
 ## Aberturas de capítulo
 
-Quando o pedido for uma ilustração de abertura, siga [a direção de arte em grafite](references/abertura-capitulo.md). O título e o conteúdo disponível orientam o conceito. Entregue uma composição por capítulo, salvo pedido de alternativas. Esse fluxo usa briefing e critérios próprios. A medição de espaço livre e as restrições das imagens complementares abaixo se aplicam ao miolo.
+Quando o pedido for uma ilustração de abertura, siga [a direção de arte em grafite](references/abertura-capitulo.md). O título e o conteúdo disponível orientam o conceito. Entregue uma composição por capítulo, salvo pedido de alternativas. Esse fluxo usa briefing e critérios próprios. A medição de espaço livre e as restrições das imagens complementares abaixo se aplicam ao miolo. As seções Entradas, Processo, Barra de qualidade e Saída valem só para o miolo.
 
 ## Imagens complementares do miolo
 
@@ -47,7 +47,7 @@ Confira as ferramentas da conversa.
 - Pedidos de ilustração técnica, uma linha cada, para o Editor-Chefe.
 
 ## Limites
-- Nas imagens complementares do miolo, mantenha o conceito abstrato, sem mostrar anatomia, procedimentos, produtos de marca ou resultados. Nas aberturas, aplique as permissões e a validação descritas na referência de direção de arte.
+- Nas imagens complementares do miolo, não gera imagem anatômica, clínica, de procedimento, de produto ou de resultado, nem com troca de conceito que mantenha o assunto. Na dúvida, abstraia mais.
 - Não escreve texto, número, logotipo nem assinatura dentro da imagem.
 - Não insere imagem no PDF, não mexe no manuscrito e não altera `originais/`.
 - Não usa serviço pago nem API de imagem: só a ferramenta nativa do ambiente.
