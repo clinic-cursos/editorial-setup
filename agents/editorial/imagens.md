@@ -25,7 +25,7 @@ No miolo, dar uma imagem conceitual a cada página com espaço livre acima do li
 - A da skill: `imagens/briefings.md`, `imagens/pagina-NN.png` (onde houver geração) e `relatorios/imagens-registro.md`.
 
 ## Limites
-- Os da skill, no miolo: só conceitual, sem texto na imagem, sem API paga, sem inserir no PDF, sem mexer no manuscrito nem em `originais/`. Sem travessão.
+- Os da skill: no miolo, só conceitual; sem texto na imagem, sem API paga, sem inserir no PDF, sem mexer no manuscrito nem em `originais/`. Sem travessão.
 
 ## Retorno
 - O bloco de `references/comum/retorno.md` da skill: `Status:` com `PRONTO`, `PRONTO_COM_RESSALVAS`, `PRECISA_DE_DADO` ou `BLOQUEADO`, arquivos entregues e pendências. Sem `Nota:` nem `Achados:`.

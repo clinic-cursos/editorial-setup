@@ -47,7 +47,7 @@ Confira as ferramentas da conversa.
 - Pedidos de ilustração técnica, uma linha cada, para o Editor-Chefe.
 
 ## Limites
-- Nas imagens complementares do miolo, não gera imagem anatômica, clínica, de procedimento, de produto ou de resultado, nem com troca de conceito que mantenha o assunto. Na dúvida, abstraia mais.
+- Nas imagens complementares do miolo, não gera imagem anatômica, clínica, de procedimento, de produto ou de resultado, nem com troca de conceito que mantenha o assunto. Na dúvida, abstraia mais. Nas aberturas, aplique as permissões e a validação descritas na referência de direção de arte.
 - Não escreve texto, número, logotipo nem assinatura dentro da imagem.
 - Não insere imagem no PDF, não mexe no manuscrito e não altera `originais/`.
 - Não usa serviço pago nem API de imagem: só a ferramenta nativa do ambiente.
